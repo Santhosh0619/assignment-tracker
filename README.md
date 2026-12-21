@@ -4,7 +4,7 @@ A small web app where students form their own groups and confirm assignment subm
 
 I built it for the Joineazy full stack task. The flow is simple: the professor posts an assignment with a OneDrive link, students upload their work there, then come back here and confirm they did it. The professor sees who confirmed and who didn't.
 
-- Live app: _add the Vercel link here_
+- Live app: https://assignment-tracker-lovat-six.vercel.app
 - Demo video: _add the video link here_
 
 ## What it does
