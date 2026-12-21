@@ -4,6 +4,9 @@ import Navbar from './components/Navbar'
 import Loading from './components/Loading'
 import Login from './pages/Login'
 import Register from './pages/Register'
+import ProtectedRoute from './components/ProtectedRoute'
+import StudentDashboard from './pages/StudentDashboard'
+import MyGroup from './pages/MyGroup'
 
 function Home() {
   const { user, loading } = useAuth()
@@ -21,6 +24,14 @@ export default function App() {
           <Route path="/" element={<Home />} />
           <Route path="/login" element={<Login />} />
           <Route path="/register" element={<Register />} />
+          <Route
+            path="/dashboard"
+            element={<ProtectedRoute role="student"><StudentDashboard /></ProtectedRoute>}
+          />
+          <Route
+            path="/group"
+            element={<ProtectedRoute role="student"><MyGroup /></ProtectedRoute>}
+          />
           <Route path="*" element={<Home />} />
         </Routes>
       </main>
