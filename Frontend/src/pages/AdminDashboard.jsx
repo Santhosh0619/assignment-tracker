@@ -51,9 +51,9 @@ export default function AdminDashboard() {
       </div>
 
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <StatCard label="Students" value={stats.students} />
-        <StatCard label="Groups" value={stats.groups} />
-        <StatCard label="Assignments" value={stats.assignments} />
+        <StatCard label="Students" value={stats.totalStudents} />
+        <StatCard label="Groups" value={stats.totalGroups} />
+        <StatCard label="Assignments" value={stats.totalAssignments} />
         <StatCard
           label="Confirmations"
           value={`${stats.totalConfirmed}/${stats.totalExpected}`}
