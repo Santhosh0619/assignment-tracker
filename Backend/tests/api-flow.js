@@ -117,7 +117,7 @@ function check(name, cond) {
   check('admin tracking is group-wise and student-wise', grp && grp.done === 1 && grp.total === 2 && grp.members.length === 2);
 
   const an = await call('GET', '/admin/analytics', A);
-  check('analytics returns numbers', an.status === 200 && an.data.totalConfirmed >= 1 && Array.isArray(an.data.groups));
+  check('analytics returns numbers', an.status === 200 && an.data.totalConfirmed >= 1 && Array.isArray(an.data.groups) && typeof an.data.totalGroups === 'number');
   check('student cannot read analytics', (await call('GET', '/admin/analytics', s1.token)).status === 403);
 
   const rm = await call('DELETE', `/groups/${gid}/members/${s2.user.id}`, s1.token);

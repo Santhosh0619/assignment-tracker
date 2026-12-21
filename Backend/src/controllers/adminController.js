@@ -12,9 +12,9 @@ async function listGroups(req, res) {
 async function analytics(req, res) {
   const counts = await pool.query(`
     SELECT
-      (SELECT COUNT(*) FROM users WHERE role = 'student')::int AS students,
-      (SELECT COUNT(*) FROM groups)::int AS groups,
-      (SELECT COUNT(*) FROM assignments)::int AS assignments`);
+      (SELECT COUNT(*) FROM users WHERE role = 'student')::int AS total_students,
+      (SELECT COUNT(*) FROM groups)::int AS total_groups,
+      (SELECT COUNT(*) FROM assignments)::int AS total_assignments`);
 
   const perAssignment = await pool.query(`
     WITH ${TARGETS_CTE}
@@ -40,7 +40,9 @@ async function analytics(req, res) {
   const doneAll = perAssignment.rows.reduce((n, r) => n + r.done, 0);
 
   res.json({
-    ...counts.rows[0],
+    totalStudents: counts.rows[0].total_students,
+    totalGroups: counts.rows[0].total_groups,
+    totalAssignments: counts.rows[0].total_assignments,
     totalExpected: totalAll,
     totalConfirmed: doneAll,
     completionRate: totalAll ? Math.round((doneAll / totalAll) * 100) : 0,
