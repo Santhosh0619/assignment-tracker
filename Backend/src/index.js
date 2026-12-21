@@ -2,6 +2,7 @@ require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
 const pool = require('./db');
+const initDb = require('./db/init');
 
 const app = express();
 app.use(cors());
@@ -17,4 +18,10 @@ app.get('/api/health', async (req, res) => {
 });
 
 const port = process.env.PORT || 5000;
-app.listen(port, () => console.log(`API running on port ${port}`));
+
+initDb()
+  .then(() => app.listen(port, () => console.log(`API running on port ${port}`)))
+  .catch((err) => {
+    console.error('Could not start:', err.message);
+    process.exit(1);
+  });
