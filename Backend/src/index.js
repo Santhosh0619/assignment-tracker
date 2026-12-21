@@ -3,6 +3,8 @@ const express = require('express');
 const cors = require('cors');
 const pool = require('./db');
 const initDb = require('./db/init');
+const authRoutes = require('./routes/authRoutes');
+const { notFound, errorHandler } = require('./middleware/errorHandler');
 
 const app = express();
 app.use(cors());
@@ -16,6 +18,11 @@ app.get('/api/health', async (req, res) => {
     res.status(500).json({ status: 'db down' });
   }
 });
+
+app.use('/api/auth', authRoutes);
+
+app.use(notFound);
+app.use(errorHandler);
 
 const port = process.env.PORT || 5000;
 
