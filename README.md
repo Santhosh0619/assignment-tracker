@@ -230,7 +230,8 @@ The "who needs to confirm what" question comes up in several places (admin list,
 ## Deployment
 
 - **Frontend:** Vercel, root directory `Frontend`. Set the environment variable `VITE_API_URL` to `https://<your-api>/api` before building. `vercel.json` sends all routes to `index.html` so refreshing on a page like `/dashboard` works.
-- **Backend and database:** Render. `render.yaml` describes a free web service and a free Postgres database. Set `ADMIN_PASSWORD` when it asks. The `DATABASE_URL` and `JWT_SECRET` are filled in for you.
+- **Backend:** Render, described in `render.yaml` (free web service, root directory `Backend`). It asks for `DATABASE_URL` and `ADMIN_PASSWORD` when you create it. `JWT_SECRET` is generated for you and `DB_SSL` is set to true.
+- **Database:** a free Neon Postgres project. I started with a Render database, but their free plan only allows one per account, so I moved it to Neon. The app creates its own tables on first start.
 - The free Render service sleeps when idle, so the first request after a while can take around 30 seconds.
 
 ## Things I would add with more time
