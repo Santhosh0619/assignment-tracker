@@ -7,6 +7,9 @@ import Register from './pages/Register'
 import ProtectedRoute from './components/ProtectedRoute'
 import StudentDashboard from './pages/StudentDashboard'
 import MyGroup from './pages/MyGroup'
+import AdminDashboard from './pages/AdminDashboard'
+import AssignmentForm from './pages/AssignmentForm'
+import AssignmentTracking from './pages/AssignmentTracking'
 
 function Home() {
   const { user, loading } = useAuth()
@@ -31,6 +34,22 @@ export default function App() {
           <Route
             path="/group"
             element={<ProtectedRoute role="student"><MyGroup /></ProtectedRoute>}
+          />
+          <Route
+            path="/admin"
+            element={<ProtectedRoute role="admin"><AdminDashboard /></ProtectedRoute>}
+          />
+          <Route
+            path="/admin/assignments/new"
+            element={<ProtectedRoute role="admin"><AssignmentForm /></ProtectedRoute>}
+          />
+          <Route
+            path="/admin/assignments/:id/edit"
+            element={<ProtectedRoute role="admin"><AssignmentForm /></ProtectedRoute>}
+          />
+          <Route
+            path="/admin/assignments/:id/tracking"
+            element={<ProtectedRoute role="admin"><AssignmentTracking /></ProtectedRoute>}
           />
           <Route path="*" element={<Home />} />
         </Routes>
