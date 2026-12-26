@@ -5,7 +5,7 @@ A web app for courses. Professors create courses and assignments, students enrol
 I built it for the Joineazy full stack task. Round 1 was the prototype (groups, assignments, confirmations). Round 2, which this repo now holds, reworks the UI and UX and restructures the backend and the database around **courses**.
 
 - Live app: https://assignment-tracker-lovat-six.vercel.app
-- Demo video: _add the video link here_
+- Demo video: https://drive.google.com/file/d/1CxJc2tiA3amNJgOBiwF_ss3kQrdjouPb/view?usp=sharing
 
 Demo logins (also used in the screenshots):
 
