@@ -21,13 +21,13 @@ export default function CourseCard({ course, to, role, index = 0 }) {
       <div className="mt-4 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500">
         {isProf ? (
           <>
-            <span>👥 {course.students} students</span>
-            <span>📝 {course.assignments} assignments</span>
+            <span>👥 {course.students} {course.students === 1 ? "student" : "students"}</span>
+            <span>📝 {course.assignments} {course.assignments === 1 ? "assignment" : "assignments"}</span>
           </>
         ) : (
           <>
             <span>🎓 {course.professorName}</span>
-            <span>📝 {course.assignments} assignments</span>
+            <span>📝 {course.assignments} {course.assignments === 1 ? "assignment" : "assignments"}</span>
           </>
         )}
       </div>
