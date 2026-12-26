@@ -1,5 +1,5 @@
-import AuthForm from './AuthForm'
+import AuthPage from './AuthPage'
 
 export default function Login() {
-  return <AuthForm mode="login" />
+  return <AuthPage mode="login" />
 }
