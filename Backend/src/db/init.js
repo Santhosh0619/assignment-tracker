@@ -3,7 +3,23 @@ const path = require('path');
 const bcrypt = require('bcryptjs');
 const pool = require('../db');
 
+// round 1 had no courses. if we find that older layout, the demo-only tables are rebuilt.
+// users are kept so existing logins still work.
+async function dropOldLayout() {
+  const old = await pool.query(
+    `SELECT 1 FROM information_schema.tables WHERE table_name = 'assignments'
+     AND NOT EXISTS (SELECT 1 FROM information_schema.columns
+                     WHERE table_name = 'assignments' AND column_name = 'course_id')`
+  );
+  if (!old.rows.length) return;
+  console.log('Old assignment tables found, rebuilding them for courses');
+  await pool.query(
+    'DROP TABLE IF EXISTS submissions, assignment_groups, group_members, groups, assignments CASCADE'
+  );
+}
+
 async function runSchema() {
+  await dropOldLayout();
   const sql = fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8');
   await pool.query(sql);
 }
@@ -19,7 +35,7 @@ async function ensureAdmin() {
 
   const hash = await bcrypt.hash(password, 10);
   await pool.query(
-    `INSERT INTO users (name, email, password_hash, role) VALUES ($1, $2, $3, 'admin')`,
+    `INSERT INTO users (name, email, password_hash, role) VALUES ($1, $2, $3, 'professor')`,
     [name, email, hash]
   );
   console.log(`Created admin account ${email}`);

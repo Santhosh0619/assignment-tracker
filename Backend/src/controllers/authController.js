@@ -18,6 +18,8 @@ function publicUser(u) {
     email: u.email,
     role: u.role,
     studentCode: u.student_code,
+    // the frontend sends people to the right home page based on this
+    redirectTo: u.role === 'professor' ? '/professor' : '/student',
   };
 }
 

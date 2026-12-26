@@ -1,275 +1,255 @@
 const pool = require('../db');
 const HttpError = require('../utils/httpError');
-const { TARGETS_CTE } = require('../utils/targets');
-const { myGroupId } = require('./groupController');
+const { STATUS_CTE, statusOf } = require('../utils/status');
+const { loadCourseFor } = require('./courseController');
 
-function readAssignmentBody(body) {
+function readBody(body) {
   const title = (body.title || '').trim();
   const description = (body.description || '').trim();
   const onedriveLink = (body.onedriveLink || '').trim();
-  const assignToAll = body.assignToAll !== false;
-  const groupIds = Array.isArray(body.groupIds) ? body.groupIds.map(Number).filter(Boolean) : [];
-
-  if (!title) throw new HttpError(400, 'Title is required');
+  const submissionType = body.submissionType === 'group' ? 'group' : 'individual';
   const due = new Date(body.dueDate);
+
+  if (title.length < 3) throw new HttpError(400, 'Title should be at least 3 characters');
   if (!body.dueDate || isNaN(due.getTime())) throw new HttpError(400, 'Enter a valid due date');
   if (!/^https?:\/\/\S+$/i.test(onedriveLink)) {
     throw new HttpError(400, 'Enter a valid OneDrive link (starting with http or https)');
   }
-  if (!assignToAll && groupIds.length === 0) {
-    throw new HttpError(400, 'Pick at least one group, or assign to everyone');
-  }
-  return { title, description, dueDate: due.toISOString(), onedriveLink, assignToAll, groupIds };
-}
-
-async function saveGroups(client, assignmentId, assignToAll, groupIds) {
-  await client.query('DELETE FROM assignment_groups WHERE assignment_id = $1', [assignmentId]);
-  if (assignToAll) return;
-  for (const gid of groupIds) {
-    await client.query(
-      'INSERT INTO assignment_groups (assignment_id, group_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
-      [assignmentId, gid]
-    );
-  }
+  return { title, description, onedriveLink, submissionType, dueDate: due.toISOString() };
 }
 
 function shape(a) {
   return {
     id: a.id,
+    courseId: a.course_id,
     title: a.title,
     description: a.description,
     dueDate: a.due_date,
+    submissionType: a.submission_type,
     onedriveLink: a.onedrive_link,
-    assignToAll: a.assign_to_all,
-    createdAt: a.created_at,
   };
 }
 
+// the assignment, only if the professor owns its course
+async function ownedAssignment(id, professorId) {
+  const { rows } = await pool.query(
+    `SELECT a.* FROM assignments a JOIN courses c ON c.id = a.course_id
+     WHERE a.id = $1 AND c.professor_id = $2`,
+    [id, professorId]
+  );
+  if (!rows[0]) throw new HttpError(404, 'Assignment not found');
+  return rows[0];
+}
+
 async function createAssignment(req, res) {
-  const d = readAssignmentBody(req.body);
-  const client = await pool.connect();
-  try {
-    await client.query('BEGIN');
-    const { rows } = await client.query(
-      `INSERT INTO assignments (title, description, due_date, onedrive_link, assign_to_all, created_by)
-       VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
-      [d.title, d.description, d.dueDate, d.onedriveLink, d.assignToAll, req.user.id]
-    );
-    await saveGroups(client, rows[0].id, d.assignToAll, d.groupIds);
-    await client.query('COMMIT');
-    res.status(201).json({ assignment: { ...shape(rows[0]), groupIds: d.groupIds } });
-  } catch (err) {
-    await client.query('ROLLBACK');
-    throw err;
-  } finally {
-    client.release();
-  }
+  const courseId = Number(req.params.id);
+  await loadCourseFor(req.user, courseId);
+  const d = readBody(req.body);
+  const { rows } = await pool.query(
+    `INSERT INTO assignments (course_id, title, description, due_date, submission_type, onedrive_link, created_by)
+     VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
+    [courseId, d.title, d.description, d.dueDate, d.submissionType, d.onedriveLink, req.user.id]
+  );
+  res.status(201).json({ assignment: shape(rows[0]) });
 }
 
 async function updateAssignment(req, res) {
   const id = Number(req.params.id);
-  const d = readAssignmentBody(req.body);
-  const client = await pool.connect();
-  try {
-    await client.query('BEGIN');
-    const { rows } = await client.query(
-      `UPDATE assignments SET title=$1, description=$2, due_date=$3, onedrive_link=$4, assign_to_all=$5
-       WHERE id=$6 RETURNING *`,
-      [d.title, d.description, d.dueDate, d.onedriveLink, d.assignToAll, id]
-    );
-    if (!rows[0]) throw new HttpError(404, 'Assignment not found');
-    await saveGroups(client, id, d.assignToAll, d.groupIds);
-    await client.query('COMMIT');
-    res.json({ assignment: { ...shape(rows[0]), groupIds: d.groupIds } });
-  } catch (err) {
-    await client.query('ROLLBACK');
-    throw err;
-  } finally {
-    client.release();
-  }
+  await ownedAssignment(id, req.user.id);
+  const d = readBody(req.body);
+  const { rows } = await pool.query(
+    `UPDATE assignments SET title=$1, description=$2, due_date=$3, submission_type=$4, onedrive_link=$5
+     WHERE id=$6 RETURNING *`,
+    [d.title, d.description, d.dueDate, d.submissionType, d.onedriveLink, id]
+  );
+  res.json({ assignment: shape(rows[0]) });
 }
 
 async function deleteAssignment(req, res) {
-  const { rowCount } = await pool.query('DELETE FROM assignments WHERE id = $1', [req.params.id]);
-  if (!rowCount) throw new HttpError(404, 'Assignment not found');
+  await ownedAssignment(Number(req.params.id), req.user.id);
+  await pool.query('DELETE FROM assignments WHERE id = $1', [req.params.id]);
   res.json({ message: 'Assignment deleted' });
 }
 
-// admin list: every assignment with a quick completion count
-async function listForAdmin(req, res) {
-  const { rows } = await pool.query(`
-    WITH ${TARGETS_CTE}
-    SELECT a.*,
-      COALESCE(t.total, 0)::int AS total,
-      COALESCE(s.done, 0)::int AS done,
-      COALESCE(t.group_count, 0)::int AS group_count,
-      COALESCE(ids.group_ids, '{}') AS group_ids
-    FROM assignments a
-    LEFT JOIN (
-      SELECT assignment_id, COUNT(*) AS total, COUNT(DISTINCT group_id) AS group_count
-      FROM targets GROUP BY assignment_id
-    ) t ON t.assignment_id = a.id
-    LEFT JOIN (
-      SELECT t.assignment_id, COUNT(*) AS done
-      FROM targets t JOIN submissions s
-        ON s.assignment_id = t.assignment_id AND s.user_id = t.user_id
-      GROUP BY t.assignment_id
-    ) s ON s.assignment_id = a.id
-    LEFT JOIN (
-      SELECT assignment_id, array_agg(group_id) AS group_ids
-      FROM assignment_groups GROUP BY assignment_id
-    ) ids ON ids.assignment_id = a.id
-    ORDER BY a.due_date ASC
-  `);
+// what one student sees for their course's assignments (or for a single assignment)
+async function studentView(userId, where, params) {
+  const { rows } = await pool.query(
+    `SELECT a.*, gm.group_id, g.name AS group_name, g.leader_id,
+            s.id AS sid, s.acknowledged_at, u.name AS acknowledged_by
+     FROM assignments a
+     JOIN enrollments e ON e.course_id = a.course_id AND e.user_id = $1
+     LEFT JOIN group_members gm ON gm.course_id = a.course_id AND gm.user_id = $1
+     LEFT JOIN groups g ON g.id = gm.group_id
+     LEFT JOIN submissions s ON s.assignment_id = a.id AND (
+       (a.submission_type = 'individual' AND s.group_id IS NULL AND s.user_id = $1)
+       OR (a.submission_type = 'group' AND s.group_id = gm.group_id))
+     LEFT JOIN users u ON u.id = s.user_id
+     ${where} ORDER BY a.due_date`,
+    [userId, ...params]
+  );
+  return rows.map((r) => {
+    const isGroup = r.submission_type === 'group';
+    const isLeader = r.leader_id === userId;
+    const done = !!r.sid;
+    return {
+      ...shape(r),
+      status: statusOf(done, r.due_date),
+      acknowledgedAt: r.acknowledged_at,
+      acknowledgedBy: r.acknowledged_by,
+      group: r.group_id ? { id: r.group_id, name: r.group_name, isLeader } : null,
+      // students can acknowledge their own individual work, but only the leader acts for a group
+      canAcknowledge: !done && (!isGroup || (!!r.group_id && isLeader)),
+      blockedReason: done
+        ? null
+        : isGroup && !r.group_id
+        ? 'Create or join a group in this course first'
+        : isGroup && !isLeader
+        ? 'Only your group leader can acknowledge this one'
+        : null,
+    };
+  });
+}
+
+async function listForCourse(req, res) {
+  const courseId = Number(req.params.id);
+  const course = await loadCourseFor(req.user, courseId);
+
+  if (req.user.role === 'student') {
+    const list = await studentView(req.user.id, 'WHERE a.course_id = $2', [courseId]);
+    return res.json({ assignments: list });
+  }
+
+  const { rows } = await pool.query(
+    `WITH ${STATUS_CTE}
+     SELECT a.*, COUNT(st.user_id)::int AS total,
+            COUNT(st.user_id) FILTER (WHERE st.done)::int AS done
+     FROM assignments a LEFT JOIN st ON st.assignment_id = a.id
+     WHERE a.course_id = $1 GROUP BY a.id ORDER BY a.due_date`,
+    [course.id]
+  );
   res.json({
     assignments: rows.map((r) => ({
       ...shape(r),
-      groupIds: r.group_ids,
       total: r.total,
       done: r.done,
-      groupCount: r.group_count,
+      overdue: new Date(r.due_date) < new Date() ? r.total - r.done : 0,
     })),
   });
 }
 
-// student list: only what applies to my group, with my status and my group's progress
-async function listForStudent(req, res) {
-  const groupId = await myGroupId(req.user.id);
+async function getAssignment(req, res) {
+  const id = Number(req.params.id);
+  const base = await pool.query('SELECT * FROM assignments WHERE id = $1', [id]);
+  if (!base.rows[0]) throw new HttpError(404, 'Assignment not found');
+  const course = await loadCourseFor(req.user, base.rows[0].course_id);
 
-  const { rows } = await pool.query(
-    `SELECT a.* FROM assignments a
-     WHERE a.assign_to_all
-        OR EXISTS (SELECT 1 FROM assignment_groups ag
-                   WHERE ag.assignment_id = a.id AND ag.group_id = $1)
-     ORDER BY a.due_date ASC`,
-    [groupId]
-  );
-
-  let members = [];
-  let subs = [];
-  if (groupId) {
-    members = (
-      await pool.query(
-        `SELECT u.id, u.name FROM group_members gm JOIN users u ON u.id = gm.user_id
-         WHERE gm.group_id = $1 ORDER BY gm.joined_at`,
-        [groupId]
-      )
-    ).rows;
-    subs = (
-      await pool.query(
-        `SELECT assignment_id, user_id, confirmed_at FROM submissions WHERE group_id = $1`,
-        [groupId]
-      )
-    ).rows;
+  if (req.user.role === 'professor') {
+    return res.json({ assignment: shape(base.rows[0]), course: { id: course.id, code: course.code, title: course.title } });
   }
 
-  const assignments = rows.map((a) => {
-    const mine = subs.find((s) => s.assignment_id === a.id && s.user_id === req.user.id);
-    const memberStatus = members.map((m) => ({
-      id: m.id,
-      name: m.name,
-      confirmed: subs.some((s) => s.assignment_id === a.id && s.user_id === m.id),
-    }));
-    return {
-      ...shape(a),
-      confirmed: !!mine,
-      confirmedAt: mine ? mine.confirmed_at : null,
-      members: memberStatus,
-      confirmedCount: memberStatus.filter((m) => m.confirmed).length,
-      totalMembers: memberStatus.length,
-    };
+  const [a] = await studentView(req.user.id, 'WHERE a.id = $2', [id]);
+  let members = [];
+  if (a.group) {
+    const m = await pool.query(
+      `SELECT u.id, u.name, (g.leader_id = u.id) AS leader
+       FROM group_members gm JOIN users u ON u.id = gm.user_id JOIN groups g ON g.id = gm.group_id
+       WHERE gm.group_id = $1 ORDER BY leader DESC, u.name`,
+      [a.group.id]
+    );
+    members = m.rows;
+  }
+  res.json({
+    assignment: { ...a, members },
+    course: { id: course.id, code: course.code, title: course.title },
   });
-
-  res.json({ hasGroup: !!groupId, assignments });
 }
 
-async function getOne(req, res) {
-  const { rows } = await pool.query('SELECT * FROM assignments WHERE id = $1', [req.params.id]);
-  if (!rows[0]) throw new HttpError(404, 'Assignment not found');
-  const g = await pool.query('SELECT group_id FROM assignment_groups WHERE assignment_id = $1', [
-    rows[0].id,
-  ]);
-  res.json({ assignment: { ...shape(rows[0]), groupIds: g.rows.map((x) => x.group_id) } });
-}
-
-// second step of the two-step confirmation lives on the client,
-// the api only accepts the request when confirmed:true is sent
-async function confirmSubmission(req, res) {
-  const assignmentId = Number(req.params.id);
-  if (req.body.confirmed !== true) {
+// the student side of the two step confirm. group work: the leader acknowledges for everyone.
+async function acknowledge(req, res) {
+  const id = Number(req.params.id);
+  if (req.body.acknowledged !== true) {
     throw new HttpError(400, 'Please confirm that you have submitted');
   }
+  const base = await pool.query('SELECT * FROM assignments WHERE id = $1', [id]);
+  if (!base.rows[0]) throw new HttpError(404, 'Assignment not found');
+  const a = base.rows[0];
+  await loadCourseFor(req.user, a.course_id);
 
-  const groupId = await myGroupId(req.user.id);
-  if (!groupId) throw new HttpError(400, 'Join or create a group before confirming');
+  if (a.submission_type === 'individual') {
+    const r = await pool.query(
+      `INSERT INTO submissions (assignment_id, user_id) VALUES ($1,$2)
+       ON CONFLICT DO NOTHING RETURNING acknowledged_at`,
+      [id, req.user.id]
+    );
+    if (!r.rows[0]) throw new HttpError(409, 'You have already acknowledged this assignment');
+    return res.status(201).json({ acknowledgedAt: r.rows[0].acknowledged_at });
+  }
 
-  const { rows } = await pool.query(
-    `SELECT a.id FROM assignments a
-     WHERE a.id = $1 AND (a.assign_to_all OR EXISTS (
-       SELECT 1 FROM assignment_groups ag WHERE ag.assignment_id = a.id AND ag.group_id = $2))`,
-    [assignmentId, groupId]
+  const gm = await pool.query(
+    `SELECT g.id, g.leader_id FROM group_members m JOIN groups g ON g.id = m.group_id
+     WHERE m.course_id = $1 AND m.user_id = $2`,
+    [a.course_id, req.user.id]
   );
-  if (!rows[0]) throw new HttpError(404, 'This assignment is not assigned to your group');
-
-  const result = await pool.query(
-    `INSERT INTO submissions (assignment_id, user_id, group_id) VALUES ($1, $2, $3)
-     ON CONFLICT (assignment_id, user_id) DO NOTHING RETURNING confirmed_at`,
-    [assignmentId, req.user.id, groupId]
+  if (!gm.rows[0]) throw new HttpError(400, 'Create or join a group in this course first');
+  if (gm.rows[0].leader_id !== req.user.id) {
+    throw new HttpError(403, 'Only the group leader can acknowledge a group assignment');
+  }
+  const r = await pool.query(
+    `INSERT INTO submissions (assignment_id, user_id, group_id) VALUES ($1,$2,$3)
+     ON CONFLICT DO NOTHING RETURNING acknowledged_at`,
+    [id, req.user.id, gm.rows[0].id]
   );
-  if (!result.rows[0]) throw new HttpError(409, 'You already confirmed this assignment');
-  res.status(201).json({ confirmedAt: result.rows[0].confirmed_at });
+  if (!r.rows[0]) throw new HttpError(409, 'Your group has already acknowledged this assignment');
+  res.status(201).json({ acknowledgedAt: r.rows[0].acknowledged_at });
 }
 
-// group-wise and student-wise view for the professor
-async function tracking(req, res) {
+// professor: every enrolled student with their status, optionally filtered
+async function submissions(req, res) {
   const id = Number(req.params.id);
-  const a = await pool.query('SELECT * FROM assignments WHERE id = $1', [id]);
-  if (!a.rows[0]) throw new HttpError(404, 'Assignment not found');
-
+  const a = await ownedAssignment(id, req.user.id);
   const { rows } = await pool.query(
-    `WITH ${TARGETS_CTE}
-     SELECT g.id AS group_id, g.name AS group_name,
-            u.id AS user_id, u.name, u.email, u.student_code,
-            s.confirmed_at
-     FROM targets t
-     JOIN groups g ON g.id = t.group_id
-     JOIN users u ON u.id = t.user_id
-     LEFT JOIN submissions s ON s.assignment_id = t.assignment_id AND s.user_id = t.user_id
-     WHERE t.assignment_id = $1
-     ORDER BY g.name, u.name`,
-    [id]
+    `SELECT u.id, u.name, u.email, u.student_code, g.name AS group_name,
+            (g.leader_id = u.id) AS is_leader,
+            s.id AS sid, s.acknowledged_at, au.name AS acknowledged_by
+     FROM enrollments e
+     JOIN users u ON u.id = e.user_id
+     LEFT JOIN group_members gm ON gm.course_id = e.course_id AND gm.user_id = e.user_id
+     LEFT JOIN groups g ON g.id = gm.group_id
+     LEFT JOIN submissions s ON s.assignment_id = $1 AND (
+       ($2::text = 'individual' AND s.group_id IS NULL AND s.user_id = e.user_id)
+       OR ($2::text = 'group' AND s.group_id = gm.group_id))
+     LEFT JOIN users au ON au.id = s.user_id
+     WHERE e.course_id = $3 ORDER BY u.name`,
+    [id, a.submission_type, a.course_id]
   );
 
-  const groups = {};
-  for (const r of rows) {
-    if (!groups[r.group_id]) {
-      groups[r.group_id] = { id: r.group_id, name: r.group_name, members: [] };
-    }
-    groups[r.group_id].members.push({
-      id: r.user_id,
-      name: r.name,
-      email: r.email,
-      studentCode: r.student_code,
-      confirmed: !!r.confirmed_at,
-      confirmedAt: r.confirmed_at,
-    });
-  }
-  const list = Object.values(groups).map((g) => ({
-    ...g,
-    total: g.members.length,
-    done: g.members.filter((m) => m.confirmed).length,
+  const all = rows.map((r) => ({
+    id: r.id,
+    name: r.name,
+    email: r.email,
+    studentCode: r.student_code,
+    groupName: r.group_name,
+    isLeader: !!r.is_leader,
+    status: statusOf(!!r.sid, a.due_date),
+    acknowledgedAt: r.acknowledged_at,
+    acknowledgedBy: r.acknowledged_by,
   }));
+  const counts = { all: all.length, acknowledged: 0, pending: 0, overdue: 0 };
+  all.forEach((r) => counts[r.status]++);
 
-  res.json({ assignment: shape(a.rows[0]), groups: list });
+  const wanted = req.query.status;
+  const list = ['acknowledged', 'pending', 'overdue'].includes(wanted)
+    ? all.filter((r) => r.status === wanted)
+    : all;
+  res.json({ assignment: shape(a), counts, submissions: list });
 }
 
 module.exports = {
   createAssignment,
   updateAssignment,
   deleteAssignment,
-  listForAdmin,
-  listForStudent,
-  getOne,
-  confirmSubmission,
-  tracking,
+  listForCourse,
+  getAssignment,
+  acknowledge,
+  submissions,
 };
