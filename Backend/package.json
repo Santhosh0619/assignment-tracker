@@ -6,7 +6,8 @@
   "scripts": {
     "start": "node src/index.js",
     "dev": "nodemon src/index.js",
-    "test": "node tests/api-flow.js"
+    "test": "node tests/api-flow.js",
+    "seed": "node src/db/seed.js"
   },
   "license": "ISC",
   "type": "commonjs",
