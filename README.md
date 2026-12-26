@@ -1,53 +1,120 @@
 # Assignment Tracker
 
-A small web app where students form their own groups and confirm assignment submissions, and professors post assignments and watch how each group is doing.
+A web app for courses. Professors create courses and assignments, students enroll, work individually or in groups, and acknowledge their submissions. Professors then watch the numbers come in.
 
-I built it for the Joineazy full stack task. The flow is simple: the professor posts an assignment with a OneDrive link, students upload their work there, then come back here and confirm they did it. The professor sees who confirmed and who didn't.
+I built it for the Joineazy full stack task. Round 1 was the prototype (groups, assignments, confirmations). Round 2, which this repo now holds, reworks the UI and UX and restructures the backend and the database around **courses**.
 
 - Live app: https://assignment-tracker-lovat-six.vercel.app
 - Demo video: _add the video link here_
 
+Demo logins (also used in the screenshots):
+
+| Role | Email | Password |
+| --- | --- | --- |
+| Professor | professor@joineazy.com | Professor@123 |
+| Student | sanjay@student.com | Student@123 |
+
+The backend sleeps when idle (free hosting), so the very first request can take about 30 seconds.
+
+## Screenshots
+
+| | |
+| --- | --- |
+| ![login](docs/screenshots/01-login.png) Login | ![validation](docs/screenshots/02-login-validation.png) Inline validation |
+| ![student dashboard](docs/screenshots/04-student-dashboard.png) Student dashboard, a grid of course cards | ![course](docs/screenshots/05-student-course.png) Course page with assignments and my group |
+| ![group assignment](docs/screenshots/06-assignment-group-acknowledged.png) Group assignment, acknowledged by the leader | ![member](docs/screenshots/08-assignment-member-view.png) The same assignment as a member |
+| ![confirm](docs/screenshots/09-two-step-confirm.png) Two step confirmation | ![individual](docs/screenshots/07-assignment-individual.png) Individual assignment |
+| ![professor](docs/screenshots/10-professor-dashboard.png) Professor dashboard with analytics | ![manage](docs/screenshots/11-professor-course.png) Course management |
+| ![new](docs/screenshots/12-new-assignment.png) Individual or group assignment form | ![filter](docs/screenshots/14-submissions-filtered.png) Submissions filtered by status |
+
+Phone layout:
+
+![mobile](docs/screenshots/15-mobile-dashboard.png)
+
 ## What it does
 
-**Students**
-- Sign up and log in
-- Create one group and add people by email or student ID (like `STU0007`)
-- See the assignments meant for their group and open the OneDrive link
-- Confirm a submission in two steps ("Yes, I have submitted", then a final confirm)
-- See progress bars for their group on every assignment
+**Auth**
+- Register (students) and log in, with inline validation, a show/hide password toggle, a password strength meter and a loader on the button
+- Wrong passwords, duplicate emails and so on come back as readable messages
+- JWT based. The login response includes a `redirectTo` (`/student` or `/professor`) and the frontend follows it, so each role lands on its own dashboard
+- Professors cannot sign up from the UI, the account is created from environment variables
 
-**Professor (admin)**
-- Create, edit, delete and view assignments (title, description, due date, OneDrive link)
-- Assign to every student or only to picked groups
-- See confirmations group by group and student by student
-- Dashboard with totals, an overall completion circle and bars for each assignment and each group
+**Students**
+- Dashboard with a grid of enrolled course cards (progress bar, overdue badge), numbers on top, and a "browse courses" section to enroll
+- Click a course to see its assignments with status badges (acknowledged, pending, overdue), type badges (individual or group) and time left
+- Assignment page: title, description, deadline, submission type, OneDrive link, and a status card
+- Acknowledge in two steps. The check mark animates in when it succeeds
+- Create a group per course and add classmates by email or student ID. The creator is the leader
+- For **group assignments only the leader can acknowledge**. It then shows as acknowledged for every member, with a tick next to each name. Other members see a message saying why the button is missing
+
+**Professors**
+- Dashboard of the courses they teach: student count, assignments, acknowledged / pending / overdue numbers, a completion circle
+- Create courses, then create, edit and delete assignments (individual or group)
+- Students tab with each student's group
+- Submissions page for every assignment, per student, with tabs to filter by status
+
+## UI/UX choices and why
+
+- **Course cards as the home screen.** The task is organised around courses, so students start from the course and go down to the assignment. It is the shortest path to what they came for.
+- **One colour (indigo) plus traffic light statuses.** Green means acknowledged, amber pending, red overdue. People read those without a legend. Buttons and links stay indigo so they are never confused with a status.
+- **Progress shown three ways, always the same meaning.** Course bars, assignment bars and the professor's circle all mean "acknowledged out of expected".
+- **Animations only where something changes.** Cards fade up on load, bars grow from zero, the check mark draws itself when you acknowledge, modals pop in. Nothing loops, and `prefers-reduced-motion` turns it all off.
+- **Skeleton loaders instead of blank pages**, and a spinner on every button that waits for the server, so nothing feels frozen.
+- **Validate on blur, not on every key.** You are not told off before you finish typing, but errors show up as soon as you leave a field.
+- **Acknowledging is two steps on purpose.** It cannot be undone, so the UI asks twice. The API also needs `acknowledged: true` in the body.
+- **Say why a button is missing.** A member of a group sees "Only the group leader can acknowledge" instead of a silently disabled button.
+- **Responsive grids.** One column on a phone, two on a tablet, three on desktop. The navbar collapses into a menu button.
 
 ## Tech
 
-- Frontend: React (Vite), Tailwind CSS, React Router
+- Frontend: React 19 (Vite), Tailwind CSS 4, React Router
 - Backend: Node.js, Express 5, PostgreSQL (`pg`, plain SQL)
-- Auth: JWT, passwords hashed with bcrypt
-- Docker and docker compose for running everything locally
+- Auth: JWT, bcrypt
+- Docker Compose for local setup
 
 ## Folder layout
 
 ```
 Backend/
   src/
-    controllers/   request handling and the sql
-    routes/        url -> controller, plus which role can call it
+    controllers/   auth, courses, groups, assignments
+    routes/        url -> controller, and which role may call it
     middleware/    jwt check, role check, error handler
-    db/            schema.sql and the startup init
-    utils/
+    db/            schema.sql, startup init, seed script
+    utils/status.js  the one query that decides acknowledged / pending / overdue
   tests/api-flow.js
 Frontend/
   src/
-    pages/         one file per screen
-    components/    cards, modal, charts, navbar
+    pages/         Login, Register, Student*, Professor* screens
+    components/    CourseCard, GroupPanel, ProgressBar, AnimatedCheck, Modal, Toast...
     context/       auth state
     api/           fetch wrapper
+docs/screenshots/
 docker-compose.yml
 render.yaml
+```
+
+### Component structure
+
+```mermaid
+flowchart TD
+  App --> Navbar
+  App --> Routes
+  Routes --> AuthPage["Login / Register (AuthPage)"]
+  Routes --> SD[StudentDashboard]
+  Routes --> SC[StudentCourse]
+  Routes --> SA[StudentAssignment]
+  Routes --> PD[ProfessorDashboard]
+  Routes --> PC[ProfessorCourse]
+  Routes --> PA[ProfessorAssignment]
+  SD --> CourseCard
+  PD --> CourseCard
+  PD --> DonutChart
+  SC --> GroupPanel
+  SA --> AnimatedCheck
+  SA --> Modal
+  PC --> Modal
+  SD & PD & SC & SA & PC & PA --> ProgressBar
 ```
 
 ## Running it
@@ -59,22 +126,17 @@ cp .env.example .env
 docker compose up --build
 ```
 
-Then open http://localhost:8080. The API is also on http://localhost:5000/api.
+Open http://localhost:8080. The API is on http://localhost:5000/api. Tables are created on startup and the professor account is created if it is missing.
 
-The database tables are created automatically when the backend starts, and a professor account is created if it doesn't exist.
+To load the demo data (courses, students, groups and a few acknowledgments):
 
-Default professor login (change it in `.env` before deploying):
-
+```bash
+docker compose exec backend npm run seed
 ```
-email:    professor@joineazy.com
-password: Professor@123
-```
-
-Students sign up from the register page.
 
 ### Without Docker
 
-You need Node 20+ and a PostgreSQL database.
+You need Node 20+ and PostgreSQL.
 
 ```bash
 # backend
@@ -82,6 +144,7 @@ cd Backend
 npm install
 # create Backend/.env with DATABASE_URL, JWT_SECRET (see ../.env.example)
 npm run dev
+npm run seed     # optional demo data
 
 # frontend, in another terminal
 cd Frontend
@@ -100,45 +163,34 @@ cd Backend
 npm test
 ```
 
-It's a script that goes through the whole flow (signup, groups, assignments, confirming, tracking, permissions) and checks the responses. 29 checks at the moment.
+It walks the whole flow (register, courses, enrolling, groups, individual and group acknowledgments, leader rule, the status filter, permissions) and checks every response. 45 checks.
 
 ## API
 
-All routes start with `/api`. Everything except register, login and health needs the header `Authorization: Bearer <token>`.
+All routes start with `/api`. Everything except register, login and health needs `Authorization: Bearer <token>`.
 
 | Method | Route | Who | What |
 | --- | --- | --- | --- |
-| GET | `/health` | anyone | checks the server and database |
-| POST | `/auth/register` | anyone | create a student account |
-| POST | `/auth/login` | anyone | returns a token and the user |
+| GET | `/health` | anyone | server and database check |
+| POST | `/auth/register` | anyone | create a student, returns token, user and `redirectTo` |
+| POST | `/auth/login` | anyone | same response |
 | GET | `/auth/me` | logged in | current user |
-| POST | `/groups` | student | create a group (the creator becomes the first member) |
-| GET | `/groups/mine` | student | my group and its members, or `null` |
-| POST | `/groups/:id/members` | group creator | add a member, body `{ "identifier": "email or STU0007" }` |
-| DELETE | `/groups/:id/members/:userId` | creator, or the member themselves | remove a member |
-| GET | `/assignments/mine` | student | assignments for my group with my status and group progress |
-| POST | `/assignments/:id/confirm` | student | confirm submission, body `{ "confirmed": true }` |
-| GET | `/assignments` | admin | all assignments with confirmed counts |
-| POST | `/assignments` | admin | create |
-| GET | `/assignments/:id` | admin | one assignment |
-| PUT | `/assignments/:id` | admin | edit |
-| DELETE | `/assignments/:id` | admin | delete |
-| GET | `/assignments/:id/tracking` | admin | confirmations grouped by group, then student |
-| GET | `/admin/groups` | admin | list of groups (used for the picker) |
-| GET | `/admin/analytics` | admin | totals, completion rate, per assignment and per group numbers |
-
-Create/edit body:
-
-```json
-{
-  "title": "Database report",
-  "description": "optional",
-  "dueDate": "2026-12-30T10:00:00.000Z",
-  "onedriveLink": "https://onedrive.live.com/...",
-  "assignToAll": false,
-  "groupIds": [1, 2]
-}
-```
+| GET | `/courses/mine` | logged in | my courses with numbers (professor: courses taught) |
+| GET | `/courses/available` | student | courses I can still enroll in |
+| POST | `/courses` | professor | create a course |
+| GET | `/courses/:id` | owner or enrolled | one course |
+| POST | `/courses/:id/enroll` | student | enroll |
+| GET | `/courses/:id/students` | professor | enrolled students and their groups |
+| GET | `/courses/:id/assignments` | owner or enrolled | assignments (students get their own status) |
+| POST | `/courses/:id/assignments` | professor | create, with `submissionType` individual or group |
+| GET | `/courses/:id/group` | student | my group in this course |
+| POST | `/courses/:id/groups` | student | create a group, I become the leader |
+| POST | `/groups/:id/members` | leader | add by `identifier` (email or STU code) |
+| DELETE | `/groups/:id/members/:userId` | leader | remove a member |
+| GET | `/assignments/:id` | owner or enrolled | detail, with group members for students |
+| PUT / DELETE | `/assignments/:id` | professor | edit / delete |
+| POST | `/assignments/:id/acknowledge` | student | body `{ "acknowledged": true }`. Group assignments: leader only |
+| GET | `/assignments/:id/submissions?status=` | professor | per student status, `status` is `acknowledged`, `pending` or `overdue` |
 
 Errors come back as `{ "message": "..." }` with a sensible status code (400, 401, 403, 404, 409).
 
@@ -146,15 +198,17 @@ Errors come back as `{ "message": "..." }` with a sensible status code (400, 401
 
 ```mermaid
 erDiagram
-  users ||--o{ groups : creates
-  users ||--o| group_members : "belongs to one group"
+  users ||--o{ courses : teaches
+  courses ||--o{ enrollments : has
+  users ||--o{ enrollments : "enrolls in"
+  courses ||--o{ assignments : has
+  courses ||--o{ groups : has
+  users ||--o{ groups : leads
   groups ||--o{ group_members : has
-  users ||--o{ assignments : posts
-  assignments ||--o{ assignment_groups : "targets (when not for all)"
-  groups ||--o{ assignment_groups : "is targeted by"
+  users ||--o{ group_members : "belongs to"
   assignments ||--o{ submissions : receives
-  users ||--o{ submissions : confirms
-  groups ||--o{ submissions : "belongs to"
+  groups ||--o{ submissions : "group acknowledgments"
+  users ||--o{ submissions : "individual acknowledgments"
 
   users {
     int id PK
@@ -162,46 +216,54 @@ erDiagram
     text name
     text email UK
     text password_hash
-    text role "student or admin"
+    text role "student or professor"
+  }
+  courses {
+    int id PK
+    text code UK
+    text title
+    int professor_id FK
+  }
+  enrollments {
+    int course_id PK
+    int user_id PK
   }
   groups {
     int id PK
+    int course_id FK
     text name
-    int created_by FK
+    int leader_id FK
   }
   group_members {
-    int id PK
-    int group_id FK
-    int user_id FK "unique"
+    int group_id PK
+    int user_id PK
+    int course_id FK "unique with user_id"
   }
   assignments {
     int id PK
+    int course_id FK
     text title
-    text description
     timestamptz due_date
+    text submission_type "individual or group"
     text onedrive_link
-    bool assign_to_all
-    int created_by FK
-  }
-  assignment_groups {
-    int assignment_id PK
-    int group_id PK
   }
   submissions {
     int id PK
     int assignment_id FK
-    int user_id FK
-    int group_id FK
-    timestamptz confirmed_at
+    int user_id FK "student, or the leader for a group"
+    int group_id FK "null for individual"
+    timestamptz acknowledged_at
   }
 ```
 
-A few things about the schema:
+Notes on the design:
 
-- `group_members.user_id` is unique, so a student can only be in one group.
-- `assignment_groups` is only filled when an assignment is for picked groups. If `assign_to_all` is true, the assignment applies to every group.
-- `submissions` has one row per student per assignment (unique on both), so each person confirms for themselves. A group's progress is just confirmed members divided by total members.
-- Deleting an assignment, group or user cascades to the rows that depend on it.
+- `group_members` has `UNIQUE (course_id, user_id)`, so a student is in at most one group per course (but can be in different groups in different courses).
+- `submissions` is the acknowledgment record. For an individual assignment it holds one row per student (`group_id` is null). For a group assignment it holds **one row for the group**, written by the leader. Partial unique indexes stop duplicates in both cases.
+- A student's status is worked out in one query (`utils/status.js`): look at their own row for individual work, at their group's row for group work. That is why one leader click shows up for every member and in the professor's table. Overdue is simply "no row and the deadline has passed".
+- Deleting a course, assignment or group cascades to what depends on it.
+
+If the old round 1 tables are found on startup (no `course_id` on assignments), they are dropped and rebuilt in the new layout. Users are kept.
 
 ## How it fits together
 
@@ -213,30 +275,25 @@ flowchart LR
   C -->|SQL| P[(PostgreSQL)]
 ```
 
-The React app keeps the token in `localStorage` and sends it with every request. On the server, the auth middleware checks the token and a second middleware checks the role, so a student calling an admin route gets a 403 even if they type the URL by hand. The frontend also hides admin pages from students, but that is only for convenience, the real check is on the API.
-
-The "who needs to confirm what" question comes up in several places (admin list, tracking, analytics). I put that query in one shared SQL snippet, `utils/targets.js`, so all the numbers agree.
+The token lives in `localStorage` and goes with every request. The server checks the token and then the role, so a student calling a professor route gets a 403 even by typing the URL. The frontend also routes by role, but that is only for convenience.
 
 ## Decisions I made
 
-- **Plain SQL instead of an ORM.** The schema is small and I wanted to see exactly what runs. The schema file uses `IF NOT EXISTS`, so it can run on every startup without a migration tool. A real project with more tables would want proper migrations.
-- **Each student confirms on their own.** I considered one confirmation per group, but then "student-wise tracking" would not mean anything. Per student also lets the group see who is still left.
-- **Two-step confirm.** The popup does the "Yes, I have submitted" then "Confirm" part. The API also refuses the request unless `confirmed: true` is sent, so it can't happen by accident from a stray call. Confirmations can't be undone from the UI on purpose.
-- **Group creator manages the group.** Only the creator adds or removes members. Members can't be pulled into a group without existing accounts, so people sign up first and then get added.
-- **Professor account comes from env vars.** Nobody can sign up as admin from the UI. The account is created on first start from `ADMIN_EMAIL` and `ADMIN_PASSWORD`.
-- **Charts are plain divs and SVG.** No chart library, the dashboard only needs bars and one circle.
-- **One nginx container for the frontend in Docker**, which also proxies `/api` to the backend, so there are no CORS issues locally.
+- **Plain SQL instead of an ORM.** The schema is small and I wanted to see exactly what runs.
+- **Group acknowledgments are one row.** In round 1 every student confirmed alone. Now the task says the leader acknowledges for the group, so storing one row per group keeps it impossible for members to disagree.
+- **Groups belong to a course.** The same two friends may want different teams in different courses.
+- **Professor account comes from env vars** (`ADMIN_EMAIL`, `ADMIN_PASSWORD`). The role used to be called `admin`, it is `professor` now.
+- **Charts are plain divs and SVG.** No chart library, only bars and one circle were needed.
 
 ## Deployment
 
-- **Frontend:** Vercel, root directory `Frontend`. Set the environment variable `VITE_API_URL` to `https://<your-api>/api` before building. `vercel.json` sends all routes to `index.html` so refreshing on a page like `/dashboard` works.
-- **Backend:** Render, described in `render.yaml` (free web service, root directory `Backend`). It asks for `DATABASE_URL` and `ADMIN_PASSWORD` when you create it. `JWT_SECRET` is generated for you and `DB_SSL` is set to true.
-- **Database:** a free Neon Postgres project. I started with a Render database, but their free plan only allows one per account, so I moved it to Neon. The app creates its own tables on first start.
-- The free Render service sleeps when idle, so the first request after a while can take around 30 seconds.
+- **Frontend:** Vercel, root directory `Frontend`, with `VITE_API_URL` set to the API url. `vercel.json` sends all routes to `index.html`.
+- **Backend:** Render, described in `render.yaml` (root directory `Backend`).
+- **Database:** free Neon Postgres. The app creates its own tables on first start.
 
 ## Things I would add with more time
 
-- Password reset and email invites instead of adding by email
-- Letting a professor see overdue groups at a glance
-- Pagination on the assignment and group lists
-- Real migrations and automated tests that run in CI
+- Password reset and email invites
+- Let a professor change a group's leader
+- Pagination on long lists
+- Real migrations and tests running in CI
